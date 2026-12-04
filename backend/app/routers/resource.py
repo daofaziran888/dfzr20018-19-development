@@ -1,6 +1,9 @@
 """统一资源接口：查询、导出、登记和动作按模块 key 分派到领域服务。
 
 支持跨模块关联查询 /api/cross/{source}/{source_id}/{target}。
+
+注意：含静态前缀的固定路径（cross / refs / trace / chains）必须在动态路径
+``/api/{module}/{entry_id}`` 之前注册，否则两段式路径会被动态路由抢先匹配。
 """
 from __future__ import annotations
 
@@ -26,67 +29,7 @@ def require_service(module: str):
     return service
 
 
-@router.get("/{module}", response_model=PageResult[dict])
-def list_entries(
-    module: str,
-    request: Request,
-    keyword: str | None = Query(default=None),
-    status: str | None = Query(default=None),
-    page: int = Query(default=1, ge=1),
-    size: int = Query(default=20, ge=1, le=200),
-) -> PageResult[dict]:
-    service = require_service(module)
-    filters = {
-        key: value.strip()
-        for key, value in request.query_params.items()
-        if key in service.LIST_FIELDS and value.strip()
-    }
-    items, total = service.list_entries(
-        filters=filters, keyword=keyword, status=status, page=page, size=size)
-    return PageResult(items=items, total=total, page=page, size=size)
-
-
-@router.get("/{module}/export")
-def export_entries(
-    module: str,
-    request: Request,
-    keyword: str | None = Query(default=None),
-    status: str | None = Query(default=None),
-) -> StreamingResponse:
-    service = require_service(module)
-    filters = {
-        key: value.strip()
-        for key, value in request.query_params.items()
-        if key in service.LIST_FIELDS and value.strip()
-    }
-    items, _ = service.list_entries(
-        filters=filters, keyword=keyword, status=status, page=1, size=1_000_000)
-    output = io.StringIO()
-    output.write("\ufeff")
-    writer = csv.writer(output, lineterminator="\n")
-    writer.writerow(["id", *service.LIST_FIELDS, "status"])
-    for item in items:
-        values = [item.get("id"), *(item.get(field, "") for field in service.LIST_FIELDS),
-                  item.get("status", "")]
-        writer.writerow([
-            "'" + str(value) if str(value or "").startswith(("=", "+", "-", "@")) else value
-            for value in values
-        ])
-    return StreamingResponse(
-        iter([output.getvalue()]), media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{module}.csv"'},
-    )
-
-
-@router.get("/{module}/{entry_id}", response_model=dict)
-def get_entry(module: str, entry_id: int) -> dict[str, Any]:
-    service = require_service(module)
-    entry = service.get_entry(entry_id)
-    if entry is None:
-        raise HTTPException(status_code=404, detail=f"{service.ENTITY} {entry_id} 不存在或已归档")
-    return entry
-
-
+# ---------------------------------------------------------------- 固定路径优先
 @router.get("/cross/{source_module}/{source_id}/{target_module}")
 def cross_module_query(
     source_module: str,
@@ -150,6 +93,68 @@ def check_chains() -> dict[str, Any]:
     返回每个品种的链路状态、缺失项和汇总信息。
     """
     return check_all_chains()
+
+
+# ---------------------------------------------------------------- 动态资源路径
+@router.get("/{module}", response_model=PageResult[dict])
+def list_entries(
+    module: str,
+    request: Request,
+    keyword: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    size: int = Query(default=20, ge=1, le=200),
+) -> PageResult[dict]:
+    service = require_service(module)
+    filters = {
+        key: value.strip()
+        for key, value in request.query_params.items()
+        if key in service.LIST_FIELDS and value.strip()
+    }
+    items, total = service.list_entries(
+        filters=filters, keyword=keyword, status=status, page=page, size=size)
+    return PageResult(items=items, total=total, page=page, size=size)
+
+
+@router.get("/{module}/export")
+def export_entries(
+    module: str,
+    request: Request,
+    keyword: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+) -> StreamingResponse:
+    service = require_service(module)
+    filters = {
+        key: value.strip()
+        for key, value in request.query_params.items()
+        if key in service.LIST_FIELDS and value.strip()
+    }
+    items, _ = service.list_entries(
+        filters=filters, keyword=keyword, status=status, page=1, size=1_000_000)
+    output = io.StringIO()
+    output.write("﻿")
+    writer = csv.writer(output, lineterminator="\n")
+    writer.writerow(["id", *service.LIST_FIELDS, "status"])
+    for item in items:
+        values = [item.get("id"), *(item.get(field, "") for field in service.LIST_FIELDS),
+                  item.get("status", "")]
+        writer.writerow([
+            "'" + str(value) if str(value or "").startswith(("=", "+", "-", "@")) else value
+            for value in values
+        ])
+    return StreamingResponse(
+        iter([output.getvalue()]), media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{module}.csv"'},
+    )
+
+
+@router.get("/{module}/{entry_id}", response_model=dict)
+def get_entry(module: str, entry_id: int) -> dict[str, Any]:
+    service = require_service(module)
+    entry = service.get_entry(entry_id)
+    if entry is None:
+        raise HTTPException(status_code=404, detail=f"{service.ENTITY} {entry_id} 不存在或已归档")
+    return entry
 
 
 @router.post("/{module}", response_model=ActionResult)

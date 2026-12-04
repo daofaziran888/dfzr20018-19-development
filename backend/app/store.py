@@ -27,6 +27,7 @@ _CROSS_REFS: dict[str, dict[str, str]] = {
     "trace_code": {"关联仓储批次": "warehouse", "关联检测报告": "quality_test"},
     "purchase": {"关联仓储批次": "warehouse"},
     "shipment": {"关联订单": "purchase", "关联仓储批次": "warehouse"},
+    "accompany_doc": {"关联发运单": "shipment", "关联仓储批次": "warehouse"},
     "return_order": {"关联发运单": "shipment", "关联订单": "purchase"},
     "annual_output": {"关联采收批次": "harvest", "关联地块": "plot"},
 }
